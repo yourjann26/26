@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "UserProfile": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "UserProfile",
+      "type": "object",
+      "description": "Represents a user's profile information within the application. Authentication details are handled by an external system.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the UserProfile entity."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address, used for identification.",
+          "format": "email"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "A user-friendly name for display purposes."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when the user profile was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when the user profile was last updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Note": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Note",
+      "type": "object",
+      "description": "Represents a user's note, including its content, title, and organization metadata.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Note entity."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to UserProfile. (Relationship: UserProfile 1:N Note)"
+        },
+        "title": {
+          "type": "string",
+          "description": "The title of the note, often auto-generated from the first line of content."
+        },
+        "content": {
+          "type": "string",
+          "description": "The full text content of the note."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when the note was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when the note was last updated.",
+          "format": "date-time"
+        },
+        "tagIds": {
+          "type": "array",
+          "description": "References to Tags associated with this note. (Relationship: Note N:N Tag)",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "content",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Tag": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Tag",
+      "type": "object",
+      "description": "Represents a user-defined tag used to organize notes.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Tag entity."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to UserProfile, indicating which user owns this tag. (Relationship: UserProfile 1:N Tag)"
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the tag (e.g., 'idea', 'work', 'personal')."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp when the tag was created.",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when the tag was last updated.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "name",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "UserProfile",
+          "schema": {
+            "$ref": "#/backend/entities/UserProfile"
+          },
+          "description": "Stores individual user profile data. The document ID (`userId`) must match the Firebase Authentication UID of the user. Only the authenticated user can read or write their own profile.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique Firebase Authentication UID of the user, serving as the document ID."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/notes/{noteId}",
+        "definition": {
+          "entityName": "Note",
+          "schema": {
+            "$ref": "#/backend/entities/Note"
+          },
+          "description": "Stores a user's individual notes. The `userId` in the path must match the `userId` field within the Note document, ensuring strong ownership. Includes denormalized 'userId' field for authorization independence, eliminating the need for 'get()' operations in security rules for ownership checks.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique Firebase Authentication UID of the user who owns this note."
+            },
+            {
+              "name": "noteId",
+              "description": "The unique identifier for the note."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/tags/{tagId}",
+        "definition": {
+          "entityName": "Tag",
+          "schema": {
+            "$ref": "#/backend/entities/Tag"
+          },
+          "description": "Stores user-defined tags for organizing notes. The `userId` in the path must match the `userId` field within the Tag document. Includes denormalized 'userId' field for authorization independence, enabling simple and robust security rules.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique Firebase Authentication UID of the user who owns this tag."
+            },
+            {
+              "name": "tagId",
+              "description": "The unique identifier for the tag."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "The recommended Firestore structure for BrutalPad prioritizes secure, scalable, and debuggable authorization by strictly adhering to path-based ownership and denormalization. Each user's data (profile, notes, and tags) is segregated into dedicated subcollections rooted under their unique user ID (`/users/{userId}/...`). This approach ensures that all documents within a given user's subcollection share the same security posture – private access only to the owner.\n\nAuthorization Independence is achieved by explicitly including the `userId` field within every `Note` and `Tag` document. For instance, a `Note` document at `/users/{userId}/notes/{noteId}` will have a `userId` field whose value matches the `{userId}` wildcard in its path. This denormalization means that Firestore security rules do not need to perform expensive `get()` operations on parent documents to verify ownership. Rules can simply compare `request.auth.uid` with the `{userId}` in the path and the `userId` field within the `resource.data` of the document, making them atomic, efficient, and easy to debug.\n\nQueryable Access Patterns (QAPs) are fully supported. Users can effortlessly query all their notes by accessing `/users/{request.auth.uid}/notes` and all their tags via `/users/{request.auth.uid}/tags`. Because of the structural segregation, every document within these subcollections intrinsically belongs to the authenticated user. Security rules can grant `list` access to `request.auth.uid == userId` at the collection level, guaranteeing that queries only return data owned by the requesting user without requiring server-side filtering. This design is highly robust, prevents data leakage, and provides clear intent for all authorization logic."
+  }
+}

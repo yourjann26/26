@@ -1,0 +1,163 @@
+/**
+ * This ruleset enforces a strict user-ownership security model for a note-taking application.
+ *
+ * Core Philosophy:
+ * All user data is considered private and can only be accessed by its owner. There is no public
+ * or shared data. Access is strictly controlled based on the authenticated user's UID.
+ *
+ * Data Structure:
+ * The data is hierarchically organized under the `/users/{userId}` collection. Each user has their
+ * own document tree containing their profile (`/users/{userId}`), their notes
+ * (`/users/{userId}/notes/{noteId}`), and their tags (`/users/{userId}/tags/{tagId}`). This
+ * structural segregation ensures that a user's queries can never accidentally leak data
+ * from another user.
+ *
+ * Key Security Decisions:
+ * - Strict Ownership: A user can only read or write data within their own document tree
+ *   (i.e., where the `{userId}` in the path matches their auth UID).
+ * - No User Listing: It is not possible to list all documents in the top-level `/users`
+ *   collection, preventing enumeration of all application users.
+ * - Authorization-First Validation: Data validation is limited to fields critical for ensuring
+ *   authorization and relational integrity (e.g., the `userId` field within a document must
+ *   match the user ID in the path). The shape and type of other data fields are flexible to
+ *   support rapid prototyping.
+ *
+ * Denormalization for Authorization:
+ * To ensure fast and simple security rules, the `userId` is denormalized and stored directly
+ * on every `Note` and `Tag` document. This avoids slow and costly `get()` calls to parent
+ * documents to check for ownership, allowing rules to make authorization decisions using
+ * only the document's own data.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Helper Functions
+    // ------------------------------------------------------------------------
+
+    /**
+     * Checks if the request is from a signed-in user.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the currently signed-in user is the owner of the document,
+     * identified by the userId from the path.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Checks if the user is the owner AND the resource already exists.
+     * Used for safe update and delete operations.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * On create, validates that the UserProfile document's internal `id` field
+     * matches the authenticated user's UID, ensuring data integrity.
+     */
+    function hasValidUserProfileDataOnCreate(userId) {
+      return request.resource.data.id == userId;
+    }
+
+    /**
+     * On update, ensures the UserProfile document's internal `id` field is immutable,
+     * preventing the ownership link from being changed.
+     */
+    function isUserProfileDataImmutableOnUpdate() {
+      return request.resource.data.id == resource.data.id;
+    }
+
+    /**
+     * On create, validates that a Note's internal `userId` field matches the
+     * owner's UID from the path.
+     */
+    function hasValidNoteDataOnCreate(userId) {
+      return request.resource.data.userId == userId;
+    }
+
+    /**
+     * On update, ensures a Note's internal `userId` field is immutable.
+     */
+    function isNoteDataImmutableOnUpdate() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+    
+    /**
+     * On create, validates that a Tag's internal `userId` field matches the
+     * owner's UID from the path.
+     */
+    function hasValidTagDataOnCreate(userId) {
+      return request.resource.data.userId == userId;
+    }
+
+    /**
+     * On update, ensures a Tag's internal `userId` field is immutable.
+     */
+    function isTagDataImmutableOnUpdate() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+
+    // ------------------------------------------------------------------------
+    // Collection Rules
+    // ------------------------------------------------------------------------
+
+    /**
+     * @description Manages user profile documents.
+     * @path /users/{userId}
+     * @allow (create) A new user (uid: 'newUser123') creates their own profile document at `/users/newUser123`.
+     * @allow (get) An existing user (uid: 'user123') reads their own profile at `/users/user123`.
+     * @deny (list) No user, signed-in or not, can list all documents in the `/users` collection.
+     * @deny (update) A user (uid: 'user123') tries to update another user's profile at `/users/user456`.
+     * @principle Enforces self-creation and ownership for a user's root document. Prevents user enumeration.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && hasValidUserProfileDataOnCreate(userId);
+      allow update: if isExistingOwner(userId) && isUserProfileDataImmutableOnUpdate();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Manages a user's private notes.
+     * @path /users/{userId}/notes/{noteId}
+     * @allow (list) A user (uid: 'user123') lists all notes in their collection at `/users/user123/notes`.
+     * @allow (create) A user (uid: 'user123') creates a new note at `/users/user123/notes/noteABC`.
+     * @deny (get) A user (uid: 'user123') tries to read a note from another user at `/users/user456/notes/noteXYZ`.
+     * @deny (delete) A user (uid: 'user123') tries to delete a note from another user at `/users/user456/notes/noteXYZ`.
+     * @principle Restricts all access to a user's own data subcollection, enforcing strict data privacy.
+     */
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && hasValidNoteDataOnCreate(userId);
+      allow update: if isExistingOwner(userId) && isNoteDataImmutableOnUpdate();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Manages a user's private tags for organizing notes.
+     * @path /users/{userId}/tags/{tagId}
+     * @allow (list) A user (uid: 'user123') lists all tags in their collection at `/users/user123/tags`.
+     * @allow (create) A user (uid: 'user123') creates a new tag at `/users/user123/tags/tagABC`.
+     * @deny (get) A user (uid: 'user123') tries to read a tag from another user at `/users/user456/tags/tagXYZ`.
+     * @deny (update) A user (uid: 'user123') tries to update a tag from another user at `/users/user456/tags/tagXYZ`.
+     * @principle Restricts all access to a user's own data subcollection, enforcing strict data privacy.
+     */
+    match /users/{userId}/tags/{tagId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && hasValidTagDataOnCreate(userId);
+      allow update: if isExistingOwner(userId) && isTagDataImmutableOnUpdate();
+      allow delete: if isExistingOwner(userId);
+    }
+  }
+}
