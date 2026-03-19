@@ -69,9 +69,9 @@
           "description": "Timestamp when the note was last updated.",
           "format": "date-time"
         },
-        "tagIds": {
+        "tags": {
           "type": "array",
-          "description": "References to Tags associated with this note. (Relationship: Note N:N Tag)",
+          "description": "Tags associated with this note.",
           "items": {
             "type": "string"
           }
@@ -126,69 +126,27 @@
   },
   "auth": {
     "providers": [
-      "password",
-      "anonymous"
+      "password"
     ]
   },
   "firestore": {
-    "structure": [
-      {
-        "path": "/users/{userId}",
-        "definition": {
-          "entityName": "UserProfile",
-          "schema": {
-            "$ref": "#/backend/entities/UserProfile"
-          },
-          "description": "Stores individual user profile data. The document ID (`userId`) must match the Firebase Authentication UID of the user. Only the authenticated user can read or write their own profile.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique Firebase Authentication UID of the user, serving as the document ID."
-            }
-          ]
-        }
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
       },
-      {
-        "path": "/users/{userId}/notes/{noteId}",
-        "definition": {
-          "entityName": "Note",
-          "schema": {
-            "$ref": "#/backend/entities/Note"
-          },
-          "description": "Stores a user's individual notes. The `userId` in the path must match the `userId` field within the Note document, ensuring strong ownership. Includes denormalized 'userId' field for authorization independence, eliminating the need for 'get()' operations in security rules for ownership checks.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique Firebase Authentication UID of the user who owns this note."
-            },
-            {
-              "name": "noteId",
-              "description": "The unique identifier for the note."
-            }
-          ]
-        }
+      "description": "Stores individual user profile data. The document ID (`userId`) must match the Firebase Authentication UID of the user. Only the authenticated user can read or write their own profile."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": {
+        "$ref": "#/entities/Note"
       },
-      {
-        "path": "/users/{userId}/tags/{tagId}",
-        "definition": {
-          "entityName": "Tag",
-          "schema": {
-            "$ref": "#/backend/entities/Tag"
-          },
-          "description": "Stores user-defined tags for organizing notes. The `userId` in the path must match the `userId` field within the Tag document. Includes denormalized 'userId' field for authorization independence, enabling simple and robust security rules.",
-          "params": [
-            {
-              "name": "userId",
-              "description": "The unique Firebase Authentication UID of the user who owns this tag."
-            },
-            {
-              "name": "tagId",
-              "description": "The unique identifier for the tag."
-            }
-          ]
-        }
-      }
-    ],
-    "reasoning": "The recommended Firestore structure for BrutalPad prioritizes secure, scalable, and debuggable authorization by strictly adhering to path-based ownership and denormalization. Each user's data (profile, notes, and tags) is segregated into dedicated subcollections rooted under their unique user ID (`/users/{userId}/...`). This approach ensures that all documents within a given user's subcollection share the same security posture – private access only to the owner.\n\nAuthorization Independence is achieved by explicitly including the `userId` field within every `Note` and `Tag` document. For instance, a `Note` document at `/users/{userId}/notes/{noteId}` will have a `userId` field whose value matches the `{userId}` wildcard in its path. This denormalization means that Firestore security rules do not need to perform expensive `get()` operations on parent documents to verify ownership. Rules can simply compare `request.auth.uid` with the `{userId}` in the path and the `userId` field within the `resource.data` of the document, making them atomic, efficient, and easy to debug.\n\nQueryable Access Patterns (QAPs) are fully supported. Users can effortlessly query all their notes by accessing `/users/{request.auth.uid}/notes` and all their tags via `/users/{request.auth.uid}/tags`. Because of the structural segregation, every document within these subcollections intrinsically belongs to the authenticated user. Security rules can grant `list` access to `request.auth.uid == userId` at the collection level, guaranteeing that queries only return data owned by the requesting user without requiring server-side filtering. This design is highly robust, prevents data leakage, and provides clear intent for all authorization logic."
+      "description": "Stores a user's individual notes. The `userId` in the path must match the `userId` field within the Note document, ensuring strong ownership. Includes denormalized 'userId' field for authorization independence, eliminating the need for 'get()' operations in security rules for ownership checks."
+    },
+    "/users/{userId}/tags/{tagId}": {
+      "schema": {
+        "$ref": "#/entities/Tag"
+      },
+      "description": "Stores user-defined tags for organizing notes. The `userId` in the path must match the `userId` field within the Tag document. Includes denormalized 'userId' field for authorization independence, enabling simple and robust security rules."
+    }
   }
 }

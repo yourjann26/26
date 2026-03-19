@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState, useTransition } from 'react';
 import { useDebouncedCallback } from 'use-debounce';
 import { Sparkles, Tag, Trash2, X } from 'lucide-react';
+import { doc, serverTimestamp } from 'firebase/firestore';
 
 import { suggestTags } from '@/ai/flows/ai-tagging-assistant-flow';
-import { deleteNote, updateNote } from '@/lib/actions';
+import { useFirestore, useUser, updateDocumentNonBlocking, deleteDocumentNonBlocking } from '@/firebase';
 import type { Note } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,6 +27,12 @@ import {
 } from '@/components/ui/alert-dialog';
 
 
+const getTitleFromContent = (content: string): string => {
+  if (!content) return 'Untitled Note';
+  const firstLine = content.split('\n')[0].trim();
+  return firstLine.length > 0 ? firstLine.slice(0, 50) : 'Untitled Note';
+};
+
 type EditorProps = {
   note: Note;
   onNoteDeleted: (id: string) => void;
@@ -40,6 +47,8 @@ export function Editor({ note, onNoteDeleted }: EditorProps) {
   const [suggestedTags, setSuggestedTags] = useState<string[]>([]);
   
   const { toast } = useToast();
+  const firestore = useFirestore();
+  const { user } = useUser();
 
   useEffect(() => {
     setContent(note.content);
@@ -48,8 +57,16 @@ export function Editor({ note, onNoteDeleted }: EditorProps) {
   }, [note.id, note.content, note.tags]);
 
   const debouncedSave = useDebouncedCallback(() => {
-    startSavingTransition(async () => {
-      await updateNote(note.id, content, tags);
+    if (!user) return;
+    startSavingTransition(() => {
+        const noteRef = doc(firestore, 'users', user.uid, 'notes', note.id);
+        const updatedData = {
+            content,
+            tags,
+            title: getTitleFromContent(content),
+            updatedAt: serverTimestamp(),
+        };
+        updateDocumentNonBlocking(noteRef, updatedData);
     });
   }, 1000);
 
@@ -63,21 +80,26 @@ export function Editor({ note, onNoteDeleted }: EditorProps) {
   }
 
   const handleAddTag = () => {
-    if (tagInput && !tags.includes(tagInput.toLowerCase())) {
+    if (tagInput && !tags.includes(tagInput.toLowerCase()) && user) {
       const newTags = [...tags, tagInput.toLowerCase()];
       setTags(newTags);
       setTagInput('');
-      startSavingTransition(async () => {
-        await updateNote(note.id, content, newTags);
+      startSavingTransition(() => {
+        const noteRef = doc(firestore, 'users', user.uid, 'notes', note.id);
+        const updatedData = { tags: newTags, updatedAt: serverTimestamp() };
+        updateDocumentNonBlocking(noteRef, updatedData);
       });
     }
   }
 
   const handleRemoveTag = (tagToRemove: string) => {
+    if (!user) return;
     const newTags = tags.filter(tag => tag !== tagToRemove);
     setTags(newTags);
-    startSavingTransition(async () => {
-      await updateNote(note.id, content, newTags);
+    startSavingTransition(() => {
+        const noteRef = doc(firestore, 'users', user.uid, 'notes', note.id);
+        const updatedData = { tags: newTags, updatedAt: serverTimestamp() };
+        updateDocumentNonBlocking(noteRef, updatedData);
     });
   }
 
@@ -94,18 +116,22 @@ export function Editor({ note, onNoteDeleted }: EditorProps) {
   }
   
   const addSuggestedTag = (tag: string) => {
-    if (!tags.includes(tag)) {
+    if (!tags.includes(tag) && user) {
         const newTags = [...tags, tag];
         setTags(newTags);
         setSuggestedTags(suggestedTags.filter(t => t !== tag));
-        startSavingTransition(async () => {
-            await updateNote(note.id, content, newTags);
+        startSavingTransition(() => {
+            const noteRef = doc(firestore, 'users', user.uid, 'notes', note.id);
+            const updatedData = { tags: newTags, updatedAt: serverTimestamp() };
+            updateDocumentNonBlocking(noteRef, updatedData);
         });
     }
   }
 
   const handleDelete = async () => {
-    await deleteNote(note.id);
+    if (!user) return;
+    const noteRef = doc(firestore, 'users', user.uid, 'notes', note.id);
+    deleteDocumentNonBlocking(noteRef);
     onNoteDeleted(note.id);
     toast({ title: "Note Deleted", description: `"${note.title}" has been moved to trash.` });
   }

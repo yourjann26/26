@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useState, useMemo } from 'react';
+import { collection, serverTimestamp, Timestamp } from 'firebase/firestore';
 
-import { createNote, getNotes } from '@/lib/actions';
+import { useUser, useFirestore, useCollection, addDocumentNonBlocking, useMemoFirebase } from '@/firebase';
 import type { Note } from '@/lib/types';
 import { Editor } from '@/components/dashboard/editor';
 import { NoteList } from '@/components/dashboard/note-list';
@@ -45,38 +46,73 @@ function LoadingSkeleton() {
 }
 
 export default function DashboardPage() {
-  const [notes, setNotes] = useState<Note[]>([]);
+  const { user } = useUser();
+  const firestore = useFirestore();
+  
+  const notesCollectionRef = useMemoFirebase(() => {
+    if (!user) return null;
+    return collection(firestore, 'users', user.uid, 'notes');
+  }, [firestore, user]);
+  
+  const { data: notes, isLoading } = useCollection<Note>(notesCollectionRef);
+
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
-  const [isLoading, startLoadingTransition] = useTransition();
 
-  useEffect(() => {
-    startLoadingTransition(async () => {
-      const fetchedNotes = await getNotes();
-      setNotes(fetchedNotes);
-      if (fetchedNotes.length > 0 && !activeNoteId) {
-        setActiveNoteId(fetchedNotes[0].id);
-      }
+  const sortedNotes = useMemo(() => {
+    if (!notes) return [];
+    return [...notes].sort((a, b) => {
+        const timeA = a.updatedAt?.toMillis ? a.updatedAt.toMillis() : new Date(a.updatedAt).getTime();
+        const timeB = b.updatedAt?.toMillis ? b.updatedAt.toMillis() : new Date(b.updatedAt).getTime();
+        return timeB - timeA;
     });
-  }, [activeNoteId]);
+  }, [notes]);
+  
+  useEffect(() => {
+    if (sortedNotes && sortedNotes.length > 0) {
+        if(!activeNoteId || !sortedNotes.find(n => n.id === activeNoteId)) {
+            setActiveNoteId(sortedNotes[0].id);
+        }
+    } else if (!sortedNotes || sortedNotes.length === 0) {
+        setActiveNoteId(null);
+    }
+  }, [sortedNotes, activeNoteId]);
 
-  const activeNote = notes.find(note => note.id === activeNoteId);
+  const activeNote = useMemo(() => sortedNotes.find(note => note.id === activeNoteId), [sortedNotes, activeNoteId]);
 
   const handleCreateNote = async () => {
-    const newNote = await createNote();
-    setNotes(prev => [newNote, ...prev]);
-    setActiveNoteId(newNote.id);
-    return newNote.id;
+    if (!user) return;
+    const newNoteData = {
+      userId: user.uid,
+      title: 'New Note',
+      content: '',
+      tags: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const notesCol = collection(firestore, 'users', user.uid, 'notes');
+    const newNoteRef = await addDocumentNonBlocking(notesCol, newNoteData);
+    if (newNoteRef) {
+        setActiveNoteId(newNoteRef.id);
+        return newNoteRef.id;
+    }
   };
   
   const handleNoteDeleted = (deletedId: string) => {
-    setNotes(prev => prev.filter(n => n.id !== deletedId));
     if (activeNoteId === deletedId) {
-        const firstNote = notes[0]?.id || null;
-        setActiveNoteId(firstNote === deletedId ? (notes[1]?.id || null) : firstNote);
+        const currentIndex = sortedNotes.findIndex(n => n.id === deletedId);
+        if (currentIndex > 0) {
+            setActiveNoteId(sortedNotes[currentIndex - 1].id);
+        } else if (sortedNotes.length > 1) {
+            // current was first, select the new first (which was second)
+            const newActiveId = sortedNotes.filter(n => n.id !== deletedId)[0]?.id;
+            setActiveNoteId(newActiveId || null);
+        } else {
+            setActiveNoteId(null);
+        }
     }
   }
 
-  if (isLoading) {
+  if (isLoading && !notes) {
     return <LoadingSkeleton />;
   }
 
@@ -84,14 +120,14 @@ export default function DashboardPage() {
     <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 flex-1">
       <div className="col-span-1 border-r border-border flex flex-col h-[calc(100vh-4rem)]">
         <NoteList 
-            notes={notes} 
+            notes={sortedNotes} 
             activeNoteId={activeNoteId} 
             onSelectNote={setActiveNoteId} 
             onCreateNote={handleCreateNote}
         />
         <Separator />
         <div className="p-4">
-            <Stats notes={notes} />
+            <Stats notes={sortedNotes} />
         </div>
       </div>
       <div className="col-span-1 md:col-span-2 lg:col-span-3 h-[calc(100vh-4rem)] overflow-y-auto">

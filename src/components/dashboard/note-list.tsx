@@ -3,6 +3,7 @@
 import { formatDistanceToNow } from 'date-fns';
 import { Plus, Search, ArrowDownAZ, ArrowUpAZ, Clock } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { Timestamp } from 'firebase/firestore';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -21,7 +22,7 @@ type NoteListProps = {
   notes: Note[];
   activeNoteId: string | null;
   onSelectNote: (id: string) => void;
-  onCreateNote: () => Promise<string>;
+  onCreateNote: () => Promise<string | undefined>;
 };
 
 type SortMode = 'updatedAt' | 'title-asc' | 'title-desc';
@@ -46,14 +47,18 @@ export function NoteList({ notes, activeNoteId, onSelectNote, onCreateNote }: No
           return b.title.localeCompare(a.title);
         case 'updatedAt':
         default:
-          return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+          const timeA = a.updatedAt?.toMillis ? a.updatedAt.toMillis() : new Date(a.updatedAt).getTime();
+          const timeB = b.updatedAt?.toMillis ? b.updatedAt.toMillis() : new Date(b.updatedAt).getTime();
+          return timeB - timeA;
       }
     });
   }, [notes, searchTerm, sortMode]);
   
   const handleCreateNote = async () => {
     const newNoteId = await onCreateNote();
-    onSelectNote(newNoteId);
+    if (newNoteId) {
+      onSelectNote(newNoteId);
+    }
   }
 
   return (
@@ -118,7 +123,7 @@ export function NoteList({ notes, activeNoteId, onSelectNote, onCreateNote }: No
                   <h3 className="font-semibold truncate">{note.title}</h3>
                   <p className="text-sm text-muted-foreground truncate">{note.content || 'No content'}</p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {formatDistanceToNow(new Date(note.updatedAt), { addSuffix: true })}
+                    {note.updatedAt && formatDistanceToNow(note.updatedAt?.toDate ? note.updatedAt.toDate() : new Date(note.updatedAt), { addSuffix: true })}
                   </p>
                 </button>
               </li>
